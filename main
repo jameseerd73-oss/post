@@ -1,0 +1,1079 @@
+local dim_offset = UDim2.fromOffset 
+local dim2 = UDim2.new 
+local Camera = workspace.CurrentCamera
+local rgb = Color3.fromRGB 
+local Players = cloneref(game:GetService("Players"))
+local LocalPlayer = Players.LocalPlayer
+
+local Library, Esp, MiscOptions, Options = loadstring(game:HttpGet("https://raw.githubusercontent.com/i77lhm/Libraries/refs/heads/main/Octohook/Library.lua"))()
+local Holder = Library:Window({Name = "zombie uprising menu"})
+
+local Window = Holder:Panel({
+    Name = "Zombie Uprising Menu", 
+    ButtonName = "Zombie Uprising Menu", 
+    Size = dim_offset(700, 550), 
+    Position = dim2(0, (Camera.ViewportSize.X / 2) - 550/2, 0, (Camera.ViewportSize.Y / 2) - 709/2),
+})
+
+local Tabs = {
+    Combat = Window:Tab({Name = "Combat"}),
+}
+    local tab = Tabs.Combat
+    local col1 = tab:Column({})
+
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local CurrentCamera = Workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+local AimbotSettings = {
+    Enabled = true,
+    SilentAim = false,
+    AimlockPart = "Head",
+    ShowFov = false,
+    Snaplines = false,
+    VisibilityCheck = false,
+    SilentAimHitChance = 100,
+    FovSize = 150,
+    FovThickness = 2,
+    FovTransparency = 1,
+    FovColor = Color3.fromRGB(255, 255, 255)
+}
+local ZombiesFolder = Workspace:FindFirstChild("Zombies") or Instance.new("Folder", Workspace)
+ZombiesFolder.Name = "Zombies"
+_G.color_chams = _G.color_chams or Color3.fromRGB(0, 255, 120)
+_G.fov_color = _G.fov_color or AimbotSettings.FovColor
+local Zombies = {}
+local function CacheZombie(model)
+    if model:IsA("Model") then
+        local part = model:FindFirstChild(AimbotSettings.AimlockPart)
+        if part then
+            Zombies[model] = { AimPart = part }
+        end
+    end
+end
+local function RemoveZombie(model)
+    Zombies[model] = nil
+end
+for _, z in pairs(ZombiesFolder:GetChildren()) do CacheZombie(z) end
+ZombiesFolder.ChildAdded:Connect(CacheZombie)
+ZombiesFolder.ChildRemoved:Connect(RemoveZombie)
+local FOV = Drawing.new("Circle")
+FOV.Thickness = AimbotSettings.FovThickness
+FOV.Transparency = AimbotSettings.FovTransparency
+FOV.Color = _G.fov_color
+FOV.Filled = false
+FOV.NumSides = 64
+FOV.Radius = AimbotSettings.FovSize
+FOV.Visible = AimbotSettings.ShowFov
+
+local Snapline = Drawing.new("Line")
+Snapline.Thickness = 1.5
+Snapline.Transparency = 1
+Snapline.Color = _G.fov_color
+Snapline.Visible = AimbotSettings.Snaplines
+local function GetCursorPosition()
+    if LocalPlayer.CameraMode == Enum.CameraMode.LockFirstPerson then
+        return Vector2.new(CurrentCamera.ViewportSize.X / 2, CurrentCamera.ViewportSize.Y / 2)
+    else
+        return UserInputService:GetMouseLocation()
+    end
+end
+local function IsVisible(part)
+    if not AimbotSettings.VisibilityCheck then return true end
+    local origin = CurrentCamera.CFrame.Position
+    local direction = (part.Position - origin)
+    local result = Workspace:FindPartOnRayWithIgnoreList(
+        Ray.new(origin, direction),
+        {LocalPlayer.Character, part.Parent},
+        false,
+        true
+    )
+    return result == nil
+end
+local function GetClosestZombie()
+    local mousePos = GetCursorPosition()
+    local closest, closestDist, aimPart
+
+    for model, data in pairs(Zombies) do
+        local part = data.AimPart
+        if part and part:IsDescendantOf(Workspace) then
+            local screenPos, visible = CurrentCamera:WorldToViewportPoint(part.Position)
+            if visible then
+                local dist = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+                if dist < AimbotSettings.FovSize and (not closestDist or dist < closestDist) then
+                    if IsVisible(part) then
+                        closest, closestDist, aimPart = model, dist, part
+                    end
+                end
+            end
+        end
+    end
+
+    return closest, aimPart
+end
+local aimModel, aimPart
+RunService.RenderStepped:Connect(function()
+    local mousePos = GetCursorPosition()
+    FOV.Position = mousePos
+    FOV.Radius = AimbotSettings.FovSize
+    FOV.Visible = AimbotSettings.ShowFov
+    FOV.Color = _G.fov_color
+
+    Snapline.Color = _G.fov_color
+    Snapline.Visible = AimbotSettings.Snaplines
+
+    local target, part = GetClosestZombie()
+    if target and part then
+        aimModel, aimPart = target, part
+
+        if AimbotSettings.Snaplines then
+            local pos, visible = CurrentCamera:WorldToViewportPoint(part.Position)
+            if visible then
+                Snapline.From = mousePos
+                Snapline.To = Vector2.new(pos.X, pos.Y)
+                Snapline.Visible = true
+            else
+                Snapline.Visible = false
+            end
+        end
+    else
+        aimModel, aimPart = nil, nil
+        Snapline.Visible = false
+    end
+end)
+local oldIndex
+oldIndex = hookmetamethod(game, "__index", function(self, key)
+    if not checkcaller() and AimbotSettings.SilentAim and aimPart and self == LocalPlayer:GetMouse() then
+        if math.random(1, 100) <= AimbotSettings.SilentAimHitChance then
+            if key == "Target" then
+                return aimPart
+            elseif key == "Hit" then
+                return CFrame.new(aimPart.Position)
+            end
+        end
+    end
+    return oldIndex(self, key)
+end)
+local AutoShootSettings = {
+    Enabled = false,                -- Controlled externally by your toggle
+    Mode = "Hold",                 -- "Click" or "Hold"
+    ClickInterval = 0.08,
+    MaxClickBurst = nil
+}
+local function safeMousePress()
+	pcall(function()
+		if typeof(mouse1press) == "function" then
+			mouse1press()
+		elseif typeof(mouse1_down) == "function" then
+			mouse1_down()
+		end
+	end)
+end
+
+local function safeMouseRelease()
+	pcall(function()
+		if typeof(mouse1release) == "function" then
+			mouse1release()
+		elseif typeof(mouse1_up) == "function" then
+			mouse1_up()
+		end
+	end)
+end
+local autoShooting = false
+local clickTask = nil
+local function stopAutoShooting()
+	if clickTask and type(clickTask) == "thread" then
+		autoShooting = false
+		clickTask = nil
+	end
+	if autoShooting then
+		safeMouseRelease()
+		autoShooting = false
+	end
+end
+local function startAutoShootLoop(targetPart)
+	if clickTask or not targetPart then return end
+
+	local function isTargetValid()
+		return aimPart ~= nil
+			and aimPart:IsDescendantOf(workspace)
+			and AimbotSettings.VisibilityCheck
+			and AutoShootSettings.Enabled
+	end
+
+	if AutoShootSettings.Mode == "Hold" then
+		autoShooting = true
+		safeMousePress()
+		clickTask = coroutine.create(function()
+			while isTargetValid() do task.wait(0.05) end
+			safeMouseRelease()
+			autoShooting = false
+			clickTask = nil
+		end)
+		coroutine.resume(clickTask)
+	else
+		autoShooting = true
+		clickTask = coroutine.create(function()
+			while isTargetValid() do
+				local burst = AutoShootSettings.MaxClickBurst or math.huge
+				local count = 0
+				while count < burst and isTargetValid() do
+					safeMousePress()
+					task.wait(math.clamp(AutoShootSettings.ClickInterval * 0.25, 0.01, 0.05))
+					safeMouseRelease()
+					count += 1
+					task.wait(AutoShootSettings.ClickInterval)
+				end
+				task.wait(0)
+			end
+			autoShooting = false
+			clickTask = nil
+		end)
+		coroutine.resume(clickTask)
+	end
+end
+RunService.RenderStepped:Connect(function()
+    if aimPart and AimbotSettings.VisibilityCheck and AutoShootSettings.Enabled then
+        if not clickTask then
+            startAutoShootLoop(aimPart)
+        end
+    else
+        stopAutoShooting()
+    end
+end)
+local Silent_Aim = col1:Section({Name = "Bullet Redirection"})
+
+Silent_Aim:Toggle({
+    Name = "Enabled",
+    Flag = "silentenabled",
+    Callback = function(val)
+ AimbotSettings.SilentAim = val
+     end
+})
+
+Silent_Aim:Toggle({
+    Name = "Visibility Check",
+    Flag = "silentenabled2",
+    Callback = function(val)
+        AimbotSettings.VisibilityCheck = val
+    end
+})
+
+Silent_Aim:Slider({
+    Name = "Hitchance",
+    Suffix = "%",
+    Flag = "silhitchance",
+    Min = 0,
+    Max = 100,
+    Default = 100,
+    Callback = function(val)
+        AimbotSettings.SilentAimHitChance = val
+    end
+})
+
+Silent_Aim:Toggle({
+    Name = "Magic Bullet",
+    Flag = "magicbullet",
+    Tooltip = {
+        Title = "<font color='#FFFF00'>WARNING!!</font>",
+        Text = "This may be detected, please use with caution.\nDesyncs your shoot position on the serverside.",
+        Width = 200
+    },
+    Callback = function(state)
+        AimbotSettings.MagicBullet = state
+    end
+})
+
+Silent_Aim:Dropdown({
+    Name = "Hitcheck",
+    Options = {"Head", "HumanoidRootPart"},
+    Default = "Head",
+    Callback = function(val)
+        AimbotSettings.SilentAimRedirect = val
+    end
+})
+
+Silent_Aim:Dropdown({
+    Name = "Prioritize",
+    Flag = "silentprioritize",
+    Options = {"Closest Cursor", "Closest Player"},
+    Default = "Closest Cursor",
+    Callback = function(val)
+        if val == "Closest Cursor" then
+            AimbotSettings.ClosestCharacter = false
+            AimbotSettings.ClosestCursor = true
+        else
+            AimbotSettings.ClosestCharacter = true
+            AimbotSettings.ClosestCursor = false
+        end
+    end
+})
+
+Silent_Aim:Toggle({
+    Name = "Visualize FOV",
+    Flag = "showfovcircle",
+    Default = false,
+    Callback = function(state)
+        AimbotSettings.ShowFov = state
+        FOV.Visible = state
+    end
+})
+:Colorpicker({
+    Color = _G.fov_color or Color3.fromRGB(255, 255, 255),
+    Alpha = 1,
+    Callback = function(col)
+        _G.fov_color = col
+        AimbotSettings.FovColor = col
+        if FOV then FOV.Color = col end
+        if Snapline then Snapline.Color = col end
+    end
+})
+
+Silent_Aim:Slider({
+    Name = "Field of View Circle Size",
+    Suffix = "px",
+    Flag = "silfovsize",
+    Min = 0,
+    Max = 1000,
+    Default = 150,
+    Callback = function(val)
+        AimbotSettings.FovSize = val
+        FOV.Radius = val
+    end
+})
+
+Silent_Aim:Toggle({
+    Name = "Snapline",
+    Flag = "fovsnapline",
+    Callback = function(val)
+        AimbotSettings.Snaplines = val
+        Snapline.Visible = val
+    end
+})
+
+Silent_Aim:Toggle({
+	Name = "Auto Shoot",
+	Flag = "aim_autoshoot",
+	Default = false,
+	Callback = function(val)
+		if val and not AimbotSettings.VisibilityCheck then
+			if typeof(Library) == "table" and typeof(Library.Notification) == "function" then
+				pcall(function()
+					Library:Notification({
+						Name = "Please enable Visibility Check first.",
+						Lifetime = 4
+					})
+				end)
+			end
+			AutoShootSettings.Enabled = false
+			return
+		end
+
+		AutoShootSettings.Enabled = val
+
+		if not val then
+			pcall(function()
+				if autoShooting then
+					safeMouseRelease()
+					autoShooting = false
+				end
+			end)
+		end
+	end
+})
+
+Silent_Aim:Slider({
+	Name = "Click Interval",
+	Min = 0.01,
+	Max = 0.25,
+	Default = 0.08,
+	Decimal = 3,
+	Callback = function(val)
+		AutoShootSettings.ClickInterval = val
+	end
+})
+
+
+Silent_Aim:Dropdown({
+	Name = "Aim Mode",
+	Options = {"none", "Hold", "Click"},
+	Default = "none",
+	Multi = false,
+	Callback = function(selected)
+		if selected == "Hold" or selected == "Click" then
+			AutoShootSettings.Mode = selected
+		else
+			AutoShootSettings.Mode = "Click"
+		end
+	end
+})
+
+
+local col3 = tab:Column({})
+local Visuals = col3:Section({Name = "Visualization"})
+
+local visualizeEnabled = false
+local visualizeMode = "default"
+local refreshInterval = 2
+local displayNames = false
+local displayDistance = 100
+_G.color_chams = _G.color_chams or Color3.fromRGB(0, 255, 120)
+_G.cham_priority = _G.cham_priority or {"zombies"}
+
+Visuals:Toggle({
+    Name = "Enable Cham Visualization",
+    Flag = "enablechams",
+    Default = false,
+    Callback = function(on) visualizeEnabled = on end
+})
+:Colorpicker({
+    Color = _G.color_chams,
+    Alpha = 1,
+    Callback = function(col) _G.color_chams = col end
+})
+
+Visuals:Dropdown({
+    Name = "Cham Priority",
+    Options = {"zombies", "perk_machines", "upgrades", "turrets", "rewards"},
+    Default = "zombies",
+    Multi = true,
+    Callback = function(mode) _G.cham_priority = mode end
+})
+
+Visuals:Dropdown({
+    Name = "Cham Style",
+    Options = {"default", "cheat"},
+    Default = "default",
+    Callback = function(mode) visualizeMode = mode end
+})
+
+Visuals:Slider({
+    Name = "Refresh Interval",
+    Min = 0.1,
+    Max = 10,
+    Decimal = 1,
+    Default = 2,
+    Callback = function(value) refreshInterval = value end
+})
+
+Visuals:Toggle({
+    Name = "Display Names",
+    Default = false,
+    Callback = function(on) displayNames = on end
+})
+
+Visuals:Slider({
+    Name = "Display Distance (studs)",
+    Min = 10,
+    Max = 1000,
+    Default = 100,
+    Callback = function(val) displayDistance = val end
+})
+
+local folders = {
+    zombies = workspace:WaitForChild("Zombies", 5),
+    perk_machines = workspace.Map:WaitForChild("PerkMachines", 5),
+    rewards = workspace.Map.Rewards:WaitForChild("Spawns", 5),
+    upgrades = workspace.Map:WaitForChild("Upgrades", 5),
+    turrets = workspace.Map:WaitForChild("Turrets", 5)
+}
+
+local ChamFolder = Instance.new("Folder")
+ChamFolder.Name = "ChamVisuals"
+ChamFolder.Parent = game.CoreGui
+
+local Highlights, Labels = {}, {}
+
+local function applyCham(obj)
+    if Highlights[obj] then return end
+    local h = Instance.new("Highlight")
+    h.Adornee = obj
+    h.Parent = ChamFolder
+    Highlights[obj] = h
+    if displayNames and obj:IsA("Model") then
+        local head = obj:FindFirstChildWhichIsA("BasePart") or obj:FindFirstChild("HumanoidRootPart")
+        if head then
+            local gui = Instance.new("BillboardGui")
+            gui.Size = UDim2.new(0, 200, 0, 50)
+            gui.AlwaysOnTop = true
+            gui.Name = "ChamLabel"
+            gui.MaxDistance = displayDistance
+            gui.Adornee = head
+            local txt = Instance.new("TextLabel", gui)
+            txt.Size = UDim2.new(1, 0, 1, 0)
+            txt.BackgroundTransparency = 1
+            txt.TextScaled = true
+            txt.TextColor3 = _G.color_chams
+            txt.Text = obj.Name
+            gui.Parent = ChamFolder
+            Labels[obj] = gui
+        end
+    end
+end
+
+local function removeCham(obj)
+    if Highlights[obj] then Highlights[obj]:Destroy() Highlights[obj] = nil end
+    if Labels[obj] then Labels[obj]:Destroy() Labels[obj] = nil end
+end
+
+local function refreshChams()
+    if not visualizeEnabled then
+        for m in pairs(Highlights) do removeCham(m) end
+        return
+    end
+    for m in pairs(Highlights) do
+        if not m.Parent then removeCham(m) end
+    end
+    local chamList = {}
+    if type(_G.cham_priority) == "table" then
+        for k, v in pairs(_G.cham_priority) do
+            if type(k) == "string" and v then
+                table.insert(chamList, k)
+            elseif type(v) == "string" then
+                table.insert(chamList, v)
+            end
+        end
+    else
+        chamList = {"zombies"}
+    end
+    for _, cat in ipairs(chamList) do
+        local folder = folders[cat]
+        if folder then
+            for _, obj in ipairs(folder:GetChildren()) do
+                if obj:IsA("Model") or obj:IsA("BasePart") then
+                    applyCham(obj)
+                end
+            end
+        end
+    end
+    for obj, h in pairs(Highlights) do
+        if h and h.Parent then
+            h.FillColor = _G.color_chams
+            if visualizeMode == "cheat" then
+                h.FillTransparency = 0.3
+                h.OutlineTransparency = 0
+                h.OutlineColor = Color3.fromRGB(255,255,255)
+            else
+                h.FillTransparency = 0.7
+                h.OutlineTransparency = 0.3
+                h.OutlineColor = Color3.fromRGB(0,0,0)
+            end
+        end
+    end
+end
+
+task.spawn(function()
+    while task.wait(refreshInterval) do refreshChams() end
+end)
+
+Visuals:Toggle({
+    Name = "Day Time",
+    Default = false,
+    Callback = function(on)
+        if on then
+            game.Lighting.ClockTime = 14
+            game.Lighting.Brightness = 2
+            game.Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+            game.Lighting.Ambient = Color3.fromRGB(200, 200, 200)
+        end
+    end
+})
+
+Visuals:Toggle({
+    Name = "Night Time",
+    Default = false,
+    Callback = function(on)
+        if on then
+            game.Lighting.ClockTime = 0
+            game.Lighting.Brightness = 1
+            game.Lighting.OutdoorAmbient = Color3.fromRGB(60, 60, 80)
+            game.Lighting.Ambient = Color3.fromRGB(40, 40, 60)
+        end
+    end
+})
+
+local ambientEnabled = false
+
+Visuals:Toggle({
+    Name = "Enable Ambient Modification",
+    Flag = "enableambient",
+    Default = false,
+    Callback = function(on)
+        ambientEnabled = on
+        if not on then
+        end
+    end
+})
+:Colorpicker({
+    Color = _G.color_chams,
+    Alpha = 1,
+    Callback = function(col)
+        if ambientEnabled then
+            game.Lighting.Ambient = col
+        end
+    end
+})
+local Camera = workspace.CurrentCamera
+local RunService = game:GetService("RunService")
+local Zombies = workspace:WaitForChild("Zombies", 5)
+
+_G.color_bounding_box = _G.color_bounding_box or Color3.fromRGB(255, 255, 255)
+_G.color_skeleton = _G.color_skeleton or Color3.fromRGB(0, 255, 0)
+
+local renderBoundingBox = false
+local renderHealthBar = false
+local renderSkeleton = false
+local enableOutlines = false
+Visuals:Toggle({
+    Name = "Render Bounding Box [Zombie]",
+    Default = false,
+    Callback = function(on) renderBoundingBox = on end
+})
+:Colorpicker({
+    Color = _G.color_bounding_box,
+    Alpha = 1,
+    Callback = function(col) _G.color_bounding_box = col end
+})
+
+Visuals:Toggle({
+    Name = "Render Health Bar [Zombie]",
+    Default = false,
+    Callback = function(on) renderHealthBar = on end
+})
+
+Visuals:Toggle({
+    Name = "Render Skeleton [Zombie]",
+    Default = false,
+    Callback = function(on) renderSkeleton = on end
+})
+:Colorpicker({
+    Color = _G.color_skeleton,
+    Alpha = 1,
+    Callback = function(col) _G.color_skeleton = col end
+})
+
+Visuals:Toggle({
+    Name = "Enable Outlines",
+    Default = false,
+    Callback = function(on) enableOutlines = on end
+})
+local DrawCache = {}
+local function newDrawing(type, props)
+    local d = Drawing.new(type)
+    for k, v in pairs(props) do d[k] = v end
+    return d
+end
+
+local function clearCacheFor(model)
+    local cache = DrawCache[model]
+    if not cache then return end
+    for _, obj in pairs(cache) do
+        if typeof(obj) == "table" then
+            for _, l in pairs(obj) do if l.Remove then l:Remove() end end
+        elseif obj.Remove then
+            obj:Remove()
+        end
+    end
+    DrawCache[model] = nil
+end
+
+local function ensureCache(model)
+    if DrawCache[model] then return DrawCache[model] end
+    local cache = {
+        box = newDrawing("Square", {Filled = false, Thickness = 1, Visible = false}),
+        boxOutline = newDrawing("Square", {Filled = false, Thickness = 3, Visible = false, Color = Color3.new(0,0,0)}),
+        barOutline = newDrawing("Square", {Filled = true, Visible = false}),
+        barFill = newDrawing("Square", {Filled = true, Visible = false}),
+        skeleton = {},
+        skeletonOutline = {}
+    }
+    DrawCache[model] = cache
+    return cache
+end
+local function getCorners(model)
+    local min, max = Vector3.new(9e9,9e9,9e9), Vector3.new(-9e9,-9e9,-9e9)
+    for _, part in ipairs(model:GetChildren()) do
+        if part:IsA("BasePart") then
+            local cf, sz = part.CFrame, part.Size
+            for x = -1,1,2 do
+                for y = -1,1,2 do
+                    for z = -1,1,2 do
+                        local world = cf:PointToWorldSpace(Vector3.new(sz.X*x/2, sz.Y*y/2, sz.Z*z/2))
+                        min = Vector3.new(math.min(min.X,world.X), math.min(min.Y,world.Y), math.min(min.Z,world.Z))
+                        max = Vector3.new(math.max(max.X,world.X), math.max(max.Y,world.Y), math.max(max.Z,world.Z))
+                    end
+                end
+            end
+        end
+    end
+    local points, visible = {}, 0
+    for _, pos in ipairs({
+        Vector3.new(min.X,min.Y,min.Z), Vector3.new(max.X,max.Y,max.Z),
+        Vector3.new(min.X,max.Y,max.Z), Vector3.new(max.X,min.Y,min.Z)
+    }) do
+        local v, on = Camera:WorldToViewportPoint(pos)
+        if on and v.Z > 0 then visible += 1 end
+        points[#points+1] = {vec=v, on=on}
+    end
+    return points, visible
+end
+RunService.RenderStepped:Connect(function()
+    if not (renderBoundingBox or renderHealthBar or renderSkeleton) then
+        for _, cache in pairs(DrawCache) do
+            for _, obj in pairs(cache) do
+                if typeof(obj) == "table" then for _, l in pairs(obj) do l.Visible = false end
+                elseif obj.Visible ~= nil then obj.Visible = false end
+            end
+        end
+        return
+    end
+
+    for _, z in ipairs(Zombies:GetChildren()) do
+        if not z:IsA("Model") then continue end
+        local hum = z:FindFirstChildOfClass("Humanoid")
+        local hrp = z:FindFirstChild("HumanoidRootPart")
+        if not (hum and hrp) or hum.Health <= 0 then clearCacheFor(z) continue end
+
+        local screenPos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+        if not (onScreen and screenPos.Z > 0) then clearCacheFor(z) continue end
+
+        local cache = ensureCache(z)
+        local pts, vis = getCorners(z)
+        if vis == 0 then clearCacheFor(z) continue end
+
+        local minX, minY, maxX, maxY = 9e9,9e9,-9e9,-9e9
+        for _, p in ipairs(pts) do
+            if p.on then
+                minX, minY = math.min(minX,p.vec.X), math.min(minY,p.vec.Y)
+                maxX, maxY = math.max(maxX,p.vec.X), math.max(maxY,p.vec.Y)
+            end
+        end
+        local x, y, w, h = minX, minY, maxX-minX, maxY-minY
+        if renderBoundingBox then
+            if enableOutlines then
+                cache.boxOutline.Position = Vector2.new(x, y)
+                cache.boxOutline.Size = Vector2.new(w, h)
+                cache.boxOutline.Visible = true
+            else
+                cache.boxOutline.Visible = false
+            end
+            cache.box.Position = Vector2.new(x, y)
+            cache.box.Size = Vector2.new(w, h)
+            cache.box.Color = _G.color_bounding_box
+            cache.box.Visible = true
+        else
+            cache.box.Visible = false
+            cache.boxOutline.Visible = false
+        end
+        if renderHealthBar then
+            local hp = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+            cache.barOutline.Color = Color3.new(0,0,0)
+            cache.barOutline.Size = Vector2.new(4, h)
+            cache.barOutline.Position = Vector2.new(x - 6, y)
+            cache.barOutline.Visible = enableOutlines
+            cache.barFill.Color = Color3.fromRGB(255*(1-hp), 255*hp, 0)
+            cache.barFill.Size = Vector2.new(2, h * hp)
+            cache.barFill.Position = Vector2.new(x - 5, y + (h - h * hp))
+            cache.barFill.Visible = true
+        else
+            cache.barOutline.Visible = false
+            cache.barFill.Visible = false
+        end
+        if renderSkeleton then
+            local bones = {
+                {z:FindFirstChild("Head"), z:FindFirstChild("UpperTorso") or z:FindFirstChild("Torso")},
+                {z:FindFirstChild("UpperTorso") or z:FindFirstChild("Torso"), z:FindFirstChild("LowerTorso")},
+                {z:FindFirstChild("UpperTorso") or z:FindFirstChild("Torso"), z:FindFirstChild("LeftUpperArm")},
+                {z:FindFirstChild("UpperTorso") or z:FindFirstChild("Torso"), z:FindFirstChild("RightUpperArm")},
+                {z:FindFirstChild("LowerTorso"), z:FindFirstChild("LeftUpperLeg")},
+                {z:FindFirstChild("LowerTorso"), z:FindFirstChild("RightUpperLeg")}
+            }
+            for i, pair in ipairs(bones) do
+                local p1, p2 = pair[1], pair[2]
+                if p1 and p2 then
+                    local a, aOn = Camera:WorldToViewportPoint(p1.Position)
+                    local b, bOn = Camera:WorldToViewportPoint(p2.Position)
+                    if aOn and bOn and a.Z > 0 and b.Z > 0 then
+                        if enableOutlines then
+                            cache.skeletonOutline[i] = cache.skeletonOutline[i] or newDrawing("Line", {Thickness = 3, Color = Color3.new(0,0,0)})
+                            local ol = cache.skeletonOutline[i]
+                            ol.From, ol.To, ol.Visible = Vector2.new(a.X,a.Y), Vector2.new(b.X,b.Y), true
+                        elseif cache.skeletonOutline[i] then
+                            cache.skeletonOutline[i].Visible = false
+                        end
+                        cache.skeleton[i] = cache.skeleton[i] or newDrawing("Line", {Thickness = 1})
+                        local l = cache.skeleton[i]
+                        l.From, l.To, l.Color, l.Visible = Vector2.new(a.X,a.Y), Vector2.new(b.X,b.Y), _G.color_skeleton, true
+                    else
+                        if cache.skeleton[i] then cache.skeleton[i].Visible = false end
+                        if cache.skeletonOutline[i] then cache.skeletonOutline[i].Visible = false end
+                    end
+                end
+            end
+        else
+            for _, l in pairs(cache.skeleton) do l.Visible = false end
+            for _, l in pairs(cache.skeletonOutline) do l.Visible = false end
+        end
+    end
+
+    for m in pairs(DrawCache) do
+        if not m.Parent then clearCacheFor(m) end
+    end
+end)
+
+ local col2 = tab:Column({})
+
+    local misc = col2:Section({Name = "Misc"})
+
+    misc:Button({
+    Name = "gun manipulation",
+    Callback = function()
+               Library:Notification({Name = "Re-equip your gun.", Lifetime = 5})
+
+        local ReplicatedFirst = game:GetService("ReplicatedFirst")
+
+        local ok, env = pcall(function()
+            return getsenv(ReplicatedFirst.Framework)
+        end)
+
+        if not ok or type(env) ~= "table" then
+            Library:Notification({Name = "Failed to access Framework environment.", Lifetime = 5})
+            return
+        end
+
+        for _, item in pairs(env) do
+            if type(item) == "function" then
+                local success, upvals = pcall(function() return debug.getupvalues(item) end)
+                if success and type(upvals) == "table" then
+                    for _, up in pairs(upvals) do
+                        if type(up) == "table" then
+                            for key, gunmodule in pairs(up) do
+                                if key == "gunmodulestorage" and type(gunmodule) == "table" then
+                                    for _, gun in pairs(gunmodule) do
+                                        if type(gun) == "table" then
+                                            if gun.spread then
+                                                gun.spread = {
+                                                    Increase = 0,
+                                                    Decrease = 0,
+                                                    Max = 0,
+                                                    Min = 0
+                                                }
+                                            end
+                                            if gun.mode then
+                                                gun.mode = "Auto"
+                                            end
+                                            if gun.recoil then
+                                                gun.recoil = {
+                                                    Aimed = 0,
+                                                    FirstShot = 0,
+                                                    Tilt = {0, 0},
+                                                    Side = {0, 0},
+                                                    Vertical = {0, 0},
+                                                    Back = {0, 0}
+                                                }
+                                            end
+                                            if gun.rpm then
+                                                gun.rpm = 1e15
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        Library:Notification({Name = "Manipulation applied successfully.", Lifetime = 5})
+    end})
+
+local platform
+
+misc:Button({
+    Name = "Platform ⚠️",
+    Tooltip = {
+        Title = "<font color = '#FFFF00'>WARNING!!</font>",
+        Text = "[DETECTED] This creates a transparent platform 10 studs above you. Press again to remove it.",
+        Width = 220,
+    },
+    Callback = function()
+        local player = game.Players.LocalPlayer
+        local character = player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+
+        if not root then
+            warn("HumanoidRootPart not found.")
+            return
+        end
+
+        if platform and platform.Parent then
+            platform:Destroy()
+            platform = nil
+            return
+        end
+
+        platform = Instance.new("Part")
+        platform.Name = "ShootThroughPlatform"
+        platform.Size = Vector3.new(20, 1, 20)
+        platform.Anchored = true
+        platform.CanCollide = true
+        platform.CanQuery = true
+        platform.CanTouch = true
+        platform.Transparency = 0.8 
+        platform.Material = Enum.Material.ForceField
+        platform.Position = root.Position + Vector3.new(0, 10, 0)
+        platform.Parent = workspace
+    end
+})
+
+local player = game.Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+
+local defHip = humanoid.HipHeight
+
+misc:Slider({
+    Name = "HipHeight",
+    Suffix = "",
+    Flag = "hipheight",
+    Min = 0,
+    Max = 50,
+    Default = defHip,
+    Callback = function(val)
+        humanoid.HipHeight = val
+    end
+})
+
+misc:Button({
+    Name = "Reset HipHeight",
+    Callback = function()
+        humanoid.HipHeight = defHip
+    end
+})
+
+Floating = false
+local function randomString()
+    local str = ""
+    for i = 1, 10 do
+        str = str .. string.char(math.random(97, 122))
+    end
+    return str
+end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local IYMouse = Players.LocalPlayer:GetMouse()
+local speaker = Players.LocalPlayer
+local Floating = false
+
+local function randomString()
+    local str = ""
+    for i = 1, 10 do
+        str = str .. string.char(math.random(97, 122))
+    end
+    return str
+end
+
+local function getRoot(char)
+    return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+end
+
+local floatName = randomString()
+
+misc:Toggle({
+    Name = "Float",
+    Flag = "float_enabled",
+    Default = false,
+    Callback = function(on)
+        local pchar = speaker.Character
+        if on then
+            if Floating then return end
+            Floating = true
+            if not pchar or pchar:FindFirstChild(floatName) then return end
+            task.spawn(function()
+                local Float = Instance.new("Part")
+                Float.Name = floatName
+                Float.Parent = pchar
+                Float.Transparency = 1
+                Float.Size = Vector3.new(2, 0.2, 1.5)
+                Float.Anchored = true
+                local FloatValue = -3.1
+                Float.CFrame = getRoot(pchar).CFrame * CFrame.new(0, FloatValue, 0)
+                Library:Notification({Name = "Float Enabled (Q = down & E = up)", Lifetime = 5})
+                qUp = IYMouse.KeyUp:Connect(function(KEY)
+                    if KEY == "q" then
+                        FloatValue = FloatValue + 0.5
+                    end
+                end)
+                eUp = IYMouse.KeyUp:Connect(function(KEY)
+                    if KEY == "e" then
+                        FloatValue = FloatValue - 1.5
+                    end
+                end)
+                qDown = IYMouse.KeyDown:Connect(function(KEY)
+                    if KEY == "q" then
+                        FloatValue = FloatValue - 0.5
+                    end
+                end)
+                eDown = IYMouse.KeyDown:Connect(function(KEY)
+                    if KEY == "e" then
+                        FloatValue = FloatValue + 1.5
+                    end
+                end)
+                local function Cleanup()
+                    Floating = false
+                    if Float then Float:Destroy() end
+                    if qUp then qUp:Disconnect() end
+                    if eUp then eUp:Disconnect() end
+                    if qDown then qDown:Disconnect() end
+                    if eDown then eDown:Disconnect() end
+                    if floatDied then floatDied:Disconnect() end
+                    if FloatingFunc then FloatingFunc:Disconnect() end
+                end
+                floatDied = pchar:FindFirstChildOfClass("Humanoid").Died:Connect(Cleanup)
+                local function FloatPadLoop()
+                    if pchar and pchar:FindFirstChild(floatName) and getRoot(pchar) then
+                        Float.CFrame = getRoot(pchar).CFrame * CFrame.new(0, FloatValue, 0)
+                    else
+                        Cleanup()
+                    end
+                end
+                FloatingFunc = RunService.Heartbeat:Connect(FloatPadLoop)
+            end)
+        else
+            if not Floating then return end
+            Floating = false
+            local pchar = speaker.Character
+            Library:Notification({Name = "Float Disabled", Lifetime = 5})
+            if pchar and pchar:FindFirstChild(floatName) then
+                pchar:FindFirstChild(floatName):Destroy()
+            end
+            if FloatingFunc then FloatingFunc:Disconnect() end
+            if qUp then qUp:Disconnect() end
+            if eUp then eUp:Disconnect() end
+            if qDown then qDown:Disconnect() end
+            if eDown then eDown:Disconnect() end
+            if floatDied then floatDied:Disconnect() end
+        end
+    end
+})
+
+Tabs.Settings = Window:Tab({Name = "Settings"})
+Library:Configs(Holder, Tabs.Settings)
+
+    task.spawn(function()
+        while task.wait(1) do
+            if not Holder.Items.Holder.Visible then 
+                continue
+            end 
+
+            Holder.ChangeMenuTitle(string.format("%s - universal vers. - %s", Holder.Name, os.date("%b. %d %Y, %X")))
+        end 
+    end)
+
+    Holder.ChangeMenuTitle(string.format("%s - universal vers. - %s", Holder.Name, os.date("%b. %d %Y, %X")))
